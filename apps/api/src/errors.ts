@@ -21,8 +21,26 @@ export class UnauthorizedError extends AppError {
   }
 }
 
+export class NotFoundError extends AppError {
+  constructor(message = "Not found") {
+    super(404, message);
+  }
+}
+
 export class ConflictError extends AppError {
   constructor(message: string) {
     super(409, message);
+  }
+}
+
+export class PayloadTooLargeError extends AppError {
+  constructor(message = "File exceeds maximum allowed size") {
+    super(413, message);
+  }
+}
+
+export class ServiceUnavailableError extends AppError {
+  constructor(message = "External service unavailable") {
+    super(503, message);
   }
 }

@@ -2,6 +2,8 @@ import { createApp } from "./app.js";
 import { loadServerConfig } from "./config/env.js";
 import { runMigrations } from "./db/migrate.js";
 import { createDbPool } from "./db/pool.js";
+import { createEmbeddingProvider } from "./services/embeddingService.js";
+import { createDefaultPdfExtractor } from "./services/pdfExtractor.js";
 
 async function start(): Promise<void> {
   const config = loadServerConfig();
@@ -9,11 +11,26 @@ async function start(): Promise<void> {
 
   await runMigrations(pool);
 
+  const pdfExtractor = createDefaultPdfExtractor({
+    llamaCloudApiKey: config.llamaCloudApiKey,
+    pythonBin: config.pythonBin,
+  });
+
+  const embeddingProvider = createEmbeddingProvider({
+    embeddingProvider: config.embeddingProvider,
+    embeddingApiKey: config.embeddingApiKey,
+    geminiApiKey: config.geminiApiKey,
+  });
+
   const app = createApp({
     db: pool,
     jwtSecret: config.jwtSecret,
     corsOrigin: config.corsOrigin,
     isProduction: config.isProduction,
+    uploadDir: config.uploadDir,
+    maxUploadSizeBytes: config.maxUploadSizeBytes,
+    pdfExtractor,
+    embeddingProvider,
   });
 
   const server = app.listen(config.port, () => {

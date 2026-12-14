@@ -8,10 +8,41 @@ export interface DbQueryable {
   ): Promise<QueryResult<T>>;
 }
 
+export interface DbTransactionClient extends DbQueryable {
+  release(): void;
+}
+
+export interface DbPool extends DbQueryable {
+  connect(): Promise<DbTransactionClient>;
+}
+
 /** Creates a PostgreSQL connection pool from a connection string. */
 export function createDbPool(databaseUrl: string, extra?: Omit<PoolConfig, "connectionString">): Pool {
   return new Pool({
     connectionString: databaseUrl,
     ...extra,
   });
+}
+
+/** Runs work inside a single PostgreSQL transaction, rolling back on error. */
+export async function withTransaction<T>(
+  pool: DbPool,
+  fn: (client: DbQueryable) => Promise<T>,
+): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await fn(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    try {
+      await client.query("ROLLBACK");
+    } catch {
+      // Preserve original transaction failure.
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
 }
