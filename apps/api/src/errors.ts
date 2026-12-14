@@ -39,6 +39,12 @@ export class PayloadTooLargeError extends AppError {
   }
 }
 
+export class UnprocessableEntityError extends AppError {
+  constructor(message = "Unprocessable document content") {
+    super(422, message);
+  }
+}
+
 export class ServiceUnavailableError extends AppError {
   constructor(message = "External service unavailable") {
     super(503, message);

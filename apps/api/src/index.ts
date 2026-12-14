@@ -2,6 +2,7 @@ import { createApp } from "./app.js";
 import { loadServerConfig } from "./config/env.js";
 import { runMigrations } from "./db/migrate.js";
 import { createDbPool } from "./db/pool.js";
+import { createChatLlmClient } from "./services/geminiChatClient.js";
 import { createEmbeddingProvider } from "./services/embeddingService.js";
 import { createDefaultPdfExtractor } from "./services/pdfExtractor.js";
 
@@ -17,9 +18,12 @@ async function start(): Promise<void> {
   });
 
   const embeddingProvider = createEmbeddingProvider({
-    embeddingProvider: config.embeddingProvider,
-    embeddingApiKey: config.embeddingApiKey,
     geminiApiKey: config.geminiApiKey,
+  });
+
+  const llmClient = createChatLlmClient({
+    geminiApiKey: config.geminiApiKey,
+    geminiModel: config.geminiModel,
   });
 
   const app = createApp({
@@ -31,6 +35,7 @@ async function start(): Promise<void> {
     maxUploadSizeBytes: config.maxUploadSizeBytes,
     pdfExtractor,
     embeddingProvider,
+    llmClient,
   });
 
   const server = app.listen(config.port, () => {

@@ -125,7 +125,6 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
 
       try {
         const parsedBody = uploadBodySchema.safeParse(req.body);
-        console.log("Parsed body:", parsedBody);
         if (!parsedBody.success) {
           await removeFileIfExists(file.path);
           throw new BadRequestError(
@@ -136,7 +135,7 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
         const originalFilename = sanitizeOriginalFilename(file.originalname);
         const groupKey =
           parsedBody.data.groupKey ?? parsedBody.data.group_key ?? originalFilename;
-        console.log({ originalFilename, groupKey });
+
         const document = await ingestDocument(
           {
             db: deps.db,
@@ -153,7 +152,6 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
             replaceDocumentId: parsedBody.data.replaceDocumentId,
           },
         );
-        console.log("Document ingested:", document);
         res.status(201).json({ document });
       } catch (error) {
         next(error);

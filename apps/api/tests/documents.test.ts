@@ -7,12 +7,17 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { loadServerConfig } from "../src/config/env.js";
 import { runMigrations } from "../src/db/migrate.js";
-import { createDbPool } from "../src/db/pool.js";
+import { createDbPool, withTransaction } from "../src/db/pool.js";
+import { UnprocessableEntityError } from "../src/errors.js";
+import { insertDocumentVersionTx } from "../src/repositories/documentRepository.js";
 import {
   EMBEDDING_DIMENSIONS,
   type EmbeddingProvider,
 } from "../src/services/embeddingService.js";
-import { createSampleTablePdfBuffer } from "./helpers/createTestPdf.js";
+import {
+  createBlankPdfBuffer,
+  createSampleTablePdfBuffer,
+} from "./helpers/createTestPdf.js";
 
 const TEST_EMAIL_PREFIX = "docs-int-test-";
 const MAX_TEST_UPLOAD_BYTES = 1024 * 1024;
@@ -134,7 +139,65 @@ describe("Documents API integration", () => {
     expect(await readdir(uploadDir)).toEqual([]);
   });
 
-  it("extracts Markdown tables with page numbers, stores vector(1024) chunks, versions replacements, enforces tenant isolation, and cascades delete", async () => {
+  it("returns 422 and saves 0 document/chunk rows for blank PDFs, and rolls back transactions if chunk insert fails", async () => {
+    const { agent, userId } = await signupAndGetAgent(app, "blank-and-rollback");
+
+    // 1. Blank PDF -> 422, no file on disk, no document row
+    await agent
+      .post("/api/documents")
+      .attach("file", createBlankPdfBuffer(), {
+        filename: "blank.pdf",
+        contentType: "application/pdf",
+      })
+      .expect(422);
+
+    expect(await readdir(uploadDir)).toEqual([]);
+    const docsAfterBlank = await pool.query<{ count: number }>(
+      "SELECT COUNT(*)::int AS count FROM documents WHERE user_id = $1",
+      [userId],
+    );
+    expect(docsAfterBlank.rows[0]?.count).toBe(0);
+
+    // 2. Repository rejects 0-chunk inserts with 422
+    await expect(
+      withTransaction(pool, (tx) =>
+        insertDocumentVersionTx(tx, {
+          userId,
+          groupKey: "empty-chunks",
+          filename: "empty.pdf",
+          filePath: "empty.pdf",
+          chunks: [],
+        }),
+      ),
+    ).rejects.toBeInstanceOf(UnprocessableEntityError);
+
+    // 3. Failed chunk insert inside transaction rolls back the documents row
+    await expect(
+      withTransaction(pool, (tx) =>
+        insertDocumentVersionTx(tx, {
+          userId,
+          groupKey: "bad-vector",
+          filename: "bad-vector.pdf",
+          filePath: "bad-vector.pdf",
+          chunks: [
+            {
+              pageNumber: 1,
+              content: "Valid text",
+              embedding: [0.1, 0.2, 0.3], // wrong dims triggers pgvector error after INSERT documents
+            },
+          ],
+        }),
+      ),
+    ).rejects.toThrow();
+
+    const docsAfterRollback = await pool.query<{ count: number }>(
+      "SELECT COUNT(*)::int AS count FROM documents WHERE user_id = $1",
+      [userId],
+    );
+    expect(docsAfterRollback.rows[0]?.count).toBe(0);
+  });
+
+  it("extracts Markdown tables with page numbers, stores vector(768) chunks, versions replacements, enforces tenant isolation, and cascades delete", async () => {
     const owner = await signupAndGetAgent(app, "owner");
     const otherUser = await signupAndGetAgent(app, "other");
     const pdfBuffer = createSampleTablePdfBuffer();
@@ -169,8 +232,9 @@ describe("Documents API integration", () => {
       [docV1.id, owner.userId],
     );
 
+    expect(EMBEDDING_DIMENSIONS).toBe(768);
     expect(v1Chunks.rows.length).toBe(docV1.chunkCount);
-    expect(v1Chunks.rows.every((row) => row.dims === EMBEDDING_DIMENSIONS)).toBe(true);
+    expect(v1Chunks.rows.every((row) => row.dims === 768)).toBe(true);
     expect(v1Chunks.rows.some((row) => row.page_number === 1)).toBe(true);
     expect(v1Chunks.rows.some((row) => row.page_number === 2)).toBe(true);
 

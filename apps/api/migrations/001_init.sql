@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS chunks (
   user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   page_number INT NOT NULL,
   content TEXT NOT NULL,
-  embedding vector(1024) NOT NULL,
+  embedding vector(768) NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 

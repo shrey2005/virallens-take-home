@@ -6,16 +6,15 @@ import dotenv from "dotenv";
 const DEFAULT_MAX_UPLOAD_SIZE_BYTES = 10 * 1024 * 1024;
 
 function loadEnvFile(): void {
+  // Load workspace-local .env first (if present), then monorepo root .env without overriding existing vars.
   dotenv.config({ quiet: true });
 
-  if (!process.env.DATABASE_URL || !process.env.JWT_SECRET) {
-    const rootEnvPath = path.resolve(
-      path.dirname(fileURLToPath(import.meta.url)),
-      "../../../../.env",
-    );
-    if (existsSync(rootEnvPath)) {
-      dotenv.config({ path: rootEnvPath, quiet: true });
-    }
+  const rootEnvPath = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "../../../../.env",
+  );
+  if (existsSync(rootEnvPath)) {
+    dotenv.config({ path: rootEnvPath, quiet: true });
   }
 }
 
@@ -27,9 +26,8 @@ export interface AppConfig {
   databaseUrl: string;
   jwtSecret: string;
   isProduction: boolean;
-  embeddingProvider?: string;
-  embeddingApiKey?: string;
   geminiApiKey?: string;
+  geminiModel?: string;
   llamaCloudApiKey?: string;
   pythonBin?: string;
 }
@@ -78,9 +76,8 @@ export function loadServerConfig(env: NodeJS.ProcessEnv = process.env): AppConfi
     databaseUrl,
     jwtSecret,
     isProduction: env.NODE_ENV === "production",
-    embeddingProvider: optionalTrimmed(env.EMBEDDING_PROVIDER),
-    embeddingApiKey: optionalTrimmed(env.EMBEDDING_API_KEY),
     geminiApiKey: optionalTrimmed(env.GEMINI_API_KEY),
+    geminiModel: optionalTrimmed(env.GEMINI_MODEL),
     llamaCloudApiKey: optionalTrimmed(env.LLAMA_CLOUD_API_KEY),
     pythonBin: optionalTrimmed(env.PYTHON_BIN),
   };

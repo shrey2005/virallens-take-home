@@ -8,6 +8,6 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
     return;
   }
 
-  console.error("Unhandled request error");
+  console.error("Unhandled request error", err);
   res.status(500).json({ error: "Internal server error" });
 };

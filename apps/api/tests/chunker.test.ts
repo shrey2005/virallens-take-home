@@ -1,9 +1,15 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { loadServerConfig } from "../src/config/env.js";
+import { ServiceUnavailableError } from "../src/errors.js";
 import { chunkExtractedPages } from "../src/services/chunker.js";
 import {
+  createEmbeddingProvider,
+  DEFAULT_EMBEDDING_MODEL,
   EMBEDDING_DIMENSIONS,
-  OpenAIEmbeddingProvider,
-  VoyageEmbeddingProvider,
+  GeminiEmbeddingProvider,
+  type GenAiEmbedModelsClient,
 } from "../src/services/embeddingService.js";
 
 describe("chunkExtractedPages", () => {
@@ -79,51 +85,87 @@ describe("chunkExtractedPages", () => {
   });
 });
 
-describe("Embedding providers", () => {
-  const originalFetch = globalThis.fetch;
+describe("GeminiEmbeddingProvider", () => {
+  it("calls @google/genai gemini-embedding-001 with outputDimensionality=768", async () => {
+    expect(EMBEDDING_DIMENSIONS).toBe(768);
+    const validVector = Array.from({ length: 768 }, (_, i) => i * 0.001);
+    const embedContent = vi.fn(async () => ({
+      embeddings: [{ values: validVector }],
+    }));
+    const modelsClient: GenAiEmbedModelsClient = { embedContent };
 
-  afterEach(() => {
-    globalThis.fetch = originalFetch;
-  });
-
-  it("calls Voyage AI voyage-3 and enforces 1024 dimensions", async () => {
-    const validVector = Array.from({ length: EMBEDDING_DIMENSIONS }, (_, i) => i * 0.001);
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        data: [{ index: 0, embedding: validVector }],
-      }),
-    });
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-
-    const provider = new VoyageEmbeddingProvider({ apiKey: "test-voyage-key" });
+    const provider = new GeminiEmbeddingProvider({ modelsClient });
     const vectors = await provider.embedDocuments(["hello table"]);
 
     expect(vectors).toHaveLength(1);
-    expect(vectors[0]).toHaveLength(EMBEDDING_DIMENSIONS);
-    expect(fetchMock).toHaveBeenCalledWith(
-      "https://api.voyageai.com/v1/embeddings",
-      expect.objectContaining({
-        method: "POST",
-        body: JSON.stringify({
-          model: "voyage-3",
-          input: ["hello table"],
-          input_type: "document",
-        }),
-      }),
-    );
+    expect(vectors[0]).toHaveLength(768);
+    expect(embedContent).toHaveBeenCalledWith({
+      model: DEFAULT_EMBEDDING_MODEL,
+      contents: ["hello table"],
+      config: {
+        taskType: "RETRIEVAL_DOCUMENT",
+        outputDimensionality: 768,
+      },
+    });
   });
 
-  it("calls OpenAI with dimensions=1024 and rejects mismatched embedding length", async () => {
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        data: [{ index: 0, embedding: [0.1, 0.2, 0.3] }],
-      }),
-    });
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
+  it("uses RETRIEVAL_QUERY with outputDimensionality=768 and rejects mismatched vector length", async () => {
+    const embedContent = vi.fn(async () => ({
+      embeddings: [{ values: [0.1, 0.2, 0.3] }],
+    }));
+    const modelsClient: GenAiEmbedModelsClient = { embedContent };
 
-    const provider = new OpenAIEmbeddingProvider({ apiKey: "sk-test-openai-key" });
-    await expect(provider.embedQuery("bad dims")).rejects.toThrow(/1024/);
+    const provider = new GeminiEmbeddingProvider({ modelsClient });
+    await expect(provider.embedQuery("bad dims")).rejects.toThrow(/768/);
+    expect(embedContent).toHaveBeenCalledWith({
+      model: DEFAULT_EMBEDDING_MODEL,
+      contents: "bad dims",
+      config: {
+        taskType: "RETRIEVAL_QUERY",
+        outputDimensionality: 768,
+      },
+    });
+  });
+
+  it("throws ServiceUnavailableError when GEMINI_API_KEY is not configured", async () => {
+    const previous = process.env.GEMINI_API_KEY;
+    delete process.env.GEMINI_API_KEY;
+    try {
+      const provider = createEmbeddingProvider({});
+      await expect(provider.embedDocuments(["test"])).rejects.toBeInstanceOf(
+        ServiceUnavailableError,
+      );
+    } finally {
+      if (previous !== undefined) {
+        process.env.GEMINI_API_KEY = previous;
+      }
+    }
+  });
+
+  it("loads GEMINI_API_KEY from root .env even when DATABASE_URL and JWT_SECRET are already set", () => {
+    const rootEnvPath = path.resolve(import.meta.dirname, "../../../.env");
+    if (!existsSync(rootEnvPath)) {
+      return;
+    }
+
+    const prevDb = process.env.DATABASE_URL;
+    const prevJwt = process.env.JWT_SECRET;
+    const prevGemini = process.env.GEMINI_API_KEY;
+    process.env.DATABASE_URL = "postgresql://postgres:test@localhost:5432/rag_docs";
+    process.env.JWT_SECRET = "preset-jwt-secret-for-test-only-1234";
+    delete process.env.GEMINI_API_KEY;
+
+    try {
+      const config = loadServerConfig();
+      expect(config.geminiApiKey).toBeTruthy();
+      expect(process.env.GEMINI_API_KEY).toBeTruthy();
+    } finally {
+      if (prevDb === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = prevDb;
+      if (prevJwt === undefined) delete process.env.JWT_SECRET;
+      else process.env.JWT_SECRET = prevJwt;
+      if (prevGemini === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = prevGemini;
+    }
   });
 });

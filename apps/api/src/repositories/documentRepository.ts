@@ -1,5 +1,6 @@
 import type { DbQueryable } from "../db/pool.js";
-import { NotFoundError } from "../errors.js";
+import { formatVectorLiteral } from "../db/vector.js";
+import { NotFoundError, UnprocessableEntityError } from "../errors.js";
 import type {
   DocumentSummary,
   EmbeddedChunkInput,
@@ -43,10 +44,6 @@ function toDocumentSummary(row: DocumentSummaryRow): DocumentSummary {
   };
 }
 
-function formatVectorLiteral(embedding: readonly number[]): string {
-  return `[${embedding.join(",")}]`;
-}
-
 export interface InsertDocumentVersionParams {
   userId: string;
   groupKey: string;
@@ -66,6 +63,10 @@ export async function insertDocumentVersionTx(
   tx: DbQueryable,
   params: InsertDocumentVersionParams,
 ): Promise<DocumentSummary> {
+  if (params.chunks.length === 0) {
+    throw new UnprocessableEntityError("Cannot save document with 0 chunks");
+  }
+
   let effectiveGroupKey = params.groupKey;
 
   if (params.replaceDocumentId) {

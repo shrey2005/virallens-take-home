@@ -80,3 +80,33 @@ export function createSampleTablePdfBuffer(): Buffer {
   const trailer = `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`;
   return Buffer.from([...parts, ...xrefLines, trailer].join(""), "utf8");
 }
+
+/** Builds a valid 1-page PDF buffer containing no extractable text. */
+export function createBlankPdfBuffer(): Buffer {
+  const objects: string[] = [
+    "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+    "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+    "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>\nendobj\n",
+    "4 0 obj\n<< /Length 0 >>\nstream\n\nendstream\nendobj\n",
+  ];
+
+  const header = "%PDF-1.4\n";
+  const parts: string[] = [header];
+  const offsets: number[] = [0];
+  let byteOffset = Buffer.byteLength(header, "utf8");
+
+  for (const obj of objects) {
+    offsets.push(byteOffset);
+    parts.push(obj);
+    byteOffset += Buffer.byteLength(obj, "utf8");
+  }
+
+  const xrefStart = byteOffset;
+  const xrefLines = [`xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`];
+  for (let i = 1; i < offsets.length; i += 1) {
+    xrefLines.push(`${String(offsets[i]).padStart(10, "0")} 00000 n \n`);
+  }
+
+  const trailer = `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`;
+  return Buffer.from([...parts, ...xrefLines, trailer].join(""), "utf8");
+}

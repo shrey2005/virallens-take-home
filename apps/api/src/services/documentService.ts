@@ -1,7 +1,7 @@
 import { open, unlink } from "node:fs/promises";
 import path from "node:path";
 import { type DbPool, withTransaction } from "../db/pool.js";
-import { BadRequestError, NotFoundError } from "../errors.js";
+import { BadRequestError, NotFoundError, UnprocessableEntityError } from "../errors.js";
 import {
   deleteOwnedDocument,
   findOwnedDocumentMeta,
@@ -80,10 +80,25 @@ export async function ingestDocument(
     await verifyPdfMagicBytes(input.storedFilePath);
 
     const pages = await deps.pdfExtractor.extractPages(input.storedFilePath);
+    const extractedTextLength = pages.reduce(
+      (total, page) => total + page.markdown.trim().length,
+      0,
+    );
+
+    if (extractedTextLength === 0) {
+      console.warn(
+        `[documents] Extracted empty text from PDF (pages=${pages.length}, textLength=0)`,
+      );
+      throw new UnprocessableEntityError("No extractable text found in PDF");
+    }
+
     const chunks = chunkExtractedPages(pages);
-    console.log(`Extracted ${pages.length} pages and ${chunks.length} chunks from PDF`);
+    console.log(
+      `[documents] Extracted pages=${pages.length}, textLength=${extractedTextLength}, chunks=${chunks.length}`,
+    );
+
     if (chunks.length === 0) {
-      throw new BadRequestError("No extractable text found in PDF");
+      throw new UnprocessableEntityError("Document produced zero chunks after parsing");
     }
 
     const embeddings = await deps.embeddingProvider.embedDocuments(
@@ -100,7 +115,9 @@ export async function ingestDocument(
       embedding: embeddings[index]!,
     }));
 
-    console.log(`Persisting ${embeddedChunks.length} embedded chunks to database`);
+    console.log(
+      `[documents] Generated ${embeddedChunks.length} embeddings (dims=${embeddedChunks[0]?.embedding.length ?? 0}); writing document and chunks in DB transaction`,
+    );
 
     return await withTransaction(deps.db, (tx) =>
       insertDocumentVersionTx(tx, {
@@ -113,7 +130,10 @@ export async function ingestDocument(
       }),
     );
   } catch (error) {
-    console.error("Error ingesting document:", error);
+    console.error(
+      "[documents] Ingestion failed:",
+      error instanceof Error ? `${error.name}: ${error.message}` : "Unknown error",
+    );
     await removeFileIfExists(input.storedFilePath);
     throw error;
   }
